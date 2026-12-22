@@ -1,0 +1,10 @@
+# Build artifacts
+/target
+
+# Local build logs and scratch files
+*.log
+build-errors.txt
+
+# Local runtime state (the exe creates audioswitch.json next to itself;
+# a dist/ folder used for local runs is not part of the source)
+dist/
