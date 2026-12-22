@@ -670,11 +670,14 @@ unsafe extern "system" fn osd_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
 /// Show (or re-show) the OSD popup with the given caption and device name.
 /// Best-effort: on any failure the switch still happened silently.
 unsafe fn show_osd(line1: &str, line2: &str) {
-    // One popup at a time: destroy any previous one first.
-    if let Ok(mut cur) = OSD_WIN.lock() {
-        if let Some(old) = cur.take() {
-            let _ = DestroyWindow(HWND(old as *mut core::ffi::c_void));
-        }
+    // One popup at a time: destroy any previous one first. NOTE: the lock
+    // must be released before DestroyWindow — that call synchronously
+    // delivers WM_DESTROY to the old window, whose proc locks OSD_WIN
+    // again; holding the guard here would deadlock the thread on itself
+    // (std mutexes are not reentrant).
+    let old = OSD_WIN.lock().ok().and_then(|mut cur| cur.take());
+    if let Some(old) = old {
+        let _ = DestroyWindow(HWND(old as *mut core::ffi::c_void));
     }
     static CLASS: std::sync::Once = std::sync::Once::new();
     CLASS.call_once(|| {
