@@ -8,3 +8,7 @@ build-errors.txt
 # Local runtime state (the exe creates audioswitch.json next to itself;
 # a dist/ folder used for local runs is not part of the source)
 dist/
+
+# Machine-specific runtime config, never commit: it contains this PC's
+# audio device IDs and names. Matches at any depth (repo root, dist/, ...).
+audioswitch.json
