@@ -6,7 +6,8 @@ global hotkeys. No window, no tray icon, ~1.5 MB private memory.
 
 ## Download & run
 
-Grab `audioswitch.exe` from [Releases](../../releases) and run it — that's
+Grab `audioswitch.exe` from
+[Releases](https://github.com/sreenisatish/audioswitch/releases) and run it — that's
 it. It is fully **portable**:
 
 - no installer, no runtime dependencies, works on Windows 10/11 (x64)

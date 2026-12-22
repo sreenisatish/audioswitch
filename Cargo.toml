@@ -4,7 +4,7 @@ version = "1.0.0"
 edition = "2021"
 description = "Tiny invisible Windows utility: global hotkeys cycle the default audio input (microphone) and output (speakers) devices"
 license = "MIT"
-repository = "https://github.com/YOUR_NAME/audioswitch"
+repository = "https://github.com/sreenisatish/audioswitch"
 keywords = ["audio", "windows", "hotkey", "default-device"]
 categories = ["command-line-utilities", "hardware-support"]
 
