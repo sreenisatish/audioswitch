@@ -1097,8 +1097,26 @@ fn main() {
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
         if msg.message == WM_HOTKEY {
+            // Coalesce: a switch costs a full device enumeration, so mashing
+            // the key would flood the queue and stall the loop (and the OSD
+            // timers) for seconds. Drop all *pending* repeats and honour only
+            // the last direction requested in the burst.
+            let mut flow = if msg.wParam.0 == 2 { Flow::Output } else { Flow::Input };
+            let mut peeked = MSG::default();
+            while unsafe {
+                PeekMessageW(
+                    &mut peeked,
+                    None,
+                    WM_HOTKEY,
+                    WM_HOTKEY,
+                    PM_REMOVE,
+                )
+            }
+            .as_bool()
+            {
+                flow = if peeked.wParam.0 == 2 { Flow::Output } else { Flow::Input };
+            }
             // Best-effort: never crash on a failed switch.
-            let flow = if msg.wParam.0 == 2 { Flow::Output } else { Flow::Input };
             let _ = do_switch(flow);
         }
         // Let the OSD window paint and run its timers.
