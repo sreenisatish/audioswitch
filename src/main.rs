@@ -1082,6 +1082,17 @@ fn main() {
         );
     }
 
+    // The app is idle ~always: once the startup popup has faded, hand the
+    // working set back to the OS so Task Manager shows the real footprint.
+    // First hotkey press pages the code back in (sub-millisecond).
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_secs(6));
+        unsafe {
+            use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+            let _ = EmptyWorkingSet(windows::Win32::System::Threading::GetCurrentProcess());
+        }
+    });
+
     // Message loop — invisible, ~0% CPU.
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {

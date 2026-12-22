@@ -1,0 +1,5 @@
+# Statically link the CRT so the exe has no Visual C++ runtime dependency
+# (saves a few hundred KB of private memory and makes the binary truly
+# portable). Safe here: panic = "abort" means no cross-DLL unwinding.
+[build]
+rustflags = ["-C", "target-feature=+crt-static"]
