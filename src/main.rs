@@ -76,6 +76,8 @@ struct HotkeyPair {
 #[derive(Serialize, Clone)]
 struct Config {
     hotkeys: HotkeyPair,
+    /// Show the on-screen popup after each switch and at launch (default true).
+    show_osd: bool,
     inputs: Vec<DeviceEntry>,
     outputs: Vec<DeviceEntry>,
 }
@@ -86,6 +88,8 @@ struct Config {
 struct ConfigWire {
     #[serde(default)]
     hotkeys: Option<HotkeyPair>,
+    #[serde(default)]
+    show_osd: Option<bool>,
     #[serde(default)]
     inputs: Option<Vec<DeviceEntry>>,
     #[serde(default)]
@@ -103,6 +107,7 @@ impl ConfigWire {
                 input: self.hotkey.unwrap_or_default(),
                 output: default_output_hotkey(),
             }),
+            show_osd: self.show_osd.unwrap_or(true),
             inputs: self.inputs.unwrap_or_else(|| self.devices.unwrap_or_default()),
             outputs: self.outputs.unwrap_or_default(),
         }
@@ -218,6 +223,7 @@ fn load_or_create_config() -> Result<Config, String> {
             input: HotkeyCfg::default(),
             output: default_output_hotkey(),
         },
+        show_osd: true,
         inputs: unsafe { enumerate_devices(eCapture, all_device_states(), true) }
             .into_iter()
             .map(|d| DeviceEntry {
@@ -793,14 +799,16 @@ fn do_switch(flow: Flow) -> Result<String, String> {
         None => candidates[0],
     };
     unsafe { set_default_endpoint(&next.id)? };
-    unsafe {
-        show_osd(
-            match flow {
-                Flow::Input => "Input device",
-                Flow::Output => "Output device",
-            },
-            &next.name,
-        );
+    if cfg.show_osd {
+        unsafe {
+            show_osd(
+                match flow {
+                    Flow::Input => "Input device",
+                    Flow::Output => "Output device",
+                },
+                &next.name,
+            );
+        }
     }
     Ok(format!(
         "{}: {} -> {}",
@@ -1074,15 +1082,17 @@ fn main() {
 
     // Confirm to the user that the switcher is up and which hotkeys work.
     // (Covers both a clean launch and a kill-and-replace: both end up here.)
-    unsafe {
-        show_osd(
-            "Audioswitch is running",
-            &format!(
-                "Input  {}      Output  {}",
-                format!("{}+{}", cfg.hotkeys.input.modifiers.join("+"), cfg.hotkeys.input.key),
-                format!("{}+{}", cfg.hotkeys.output.modifiers.join("+"), cfg.hotkeys.output.key),
-            ),
-        );
+    if cfg.show_osd {
+        unsafe {
+            show_osd(
+                "Audioswitch is running",
+                &format!(
+                    "Input  {}      Output  {}",
+                    format!("{}+{}", cfg.hotkeys.input.modifiers.join("+"), cfg.hotkeys.input.key),
+                    format!("{}+{}", cfg.hotkeys.output.modifiers.join("+"), cfg.hotkeys.output.key),
+                ),
+            );
+        }
     }
 
     // The app is idle ~always: once the startup popup has faded, hand the
@@ -1267,6 +1277,17 @@ mod tests {
         assert_eq!(cfg.hotkeys.input.key, "F12");
         assert_eq!(cfg.hotkeys.output.key, "F11");
         assert!(cfg.inputs.is_empty() && cfg.outputs.is_empty());
+        assert!(cfg.show_osd); // popup on unless explicitly disabled
+    }
+
+    #[test]
+    fn config_show_osd_can_be_disabled() {
+        let wire: ConfigWire = serde_json::from_str(r#"{"show_osd": false}"#).unwrap();
+        assert!(!wire.into_config().show_osd);
+        // Old configs without the key default to on.
+        let wire: ConfigWire = serde_json::from_str(r#"{"hotkey":{"modifiers":[],"key":"F1"}}"#)
+            .unwrap();
+        assert!(wire.into_config().show_osd);
     }
 
     // -------------------------------------------------- device sync/prune
