@@ -785,10 +785,14 @@ fn do_switch(flow: Flow) -> Result<String, String> {
         .filter(|d| d.enabled && active.contains(&d.id))
         .collect();
     if candidates.is_empty() {
-        return Err(format!(
-            "no enabled {} devices are currently active",
+        let msg = format!(
+            "No enabled {} devices are active",
             flow.label()
-        ));
+        );
+        if cfg.show_osd {
+            unsafe { show_osd("Audioswitch", &msg) };
+        }
+        return Err(msg.to_lowercase());
     }
     let current = unsafe { current_default_id(flow) };
     let next = match &current {
@@ -798,7 +802,12 @@ fn do_switch(flow: Flow) -> Result<String, String> {
         },
         None => candidates[0],
     };
-    unsafe { set_default_endpoint(&next.id)? };
+    if let Err(e) = unsafe { set_default_endpoint(&next.id) } {
+        if cfg.show_osd {
+            unsafe { show_osd("Audioswitch failed", &e) };
+        }
+        return Err(e);
+    }
     if cfg.show_osd {
         unsafe {
             show_osd(
