@@ -29,7 +29,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN,
+    RegisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -147,7 +147,24 @@ fn config_path() -> PathBuf {
 
 fn write_config(cfg: &Config) -> std::io::Result<()> {
     let json = serde_json::to_string_pretty(cfg).map_err(|e| std::io::Error::other(e))?;
-    std::fs::write(config_path(), json)
+    let path = config_path();
+    // Write to a uniquely-named temp file, then atomically rename over the
+    // real config. Replace mode TerminateProcess-es other instances, and a
+    // kill mid-`fs::write` would otherwise leave a truncated, unparseable
+    // config behind. On Windows fs::rename is MoveFileExW with
+    // MOVEFILE_REPLACE_EXISTING, so the swap is atomic and same-volume.
+    let tmp = {
+        let mut s = path.as_os_str().to_os_string();
+        s.push(format!(".{}.tmp", std::process::id()));
+        PathBuf::from(s)
+    };
+    match std::fs::write(&tmp, &json).and_then(|_| std::fs::rename(&tmp, &path)) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
 }
 
 /// Terminate every other audioswitch.exe process so a fresh launch can
@@ -405,7 +422,7 @@ unsafe fn enumerate_devices(
 
 /// Human-friendly device name from the device property store.
 unsafe fn friendly_name(dev: &IMMDevice) -> Option<String> {
-    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PROPVARIANT};
     use windows::Win32::System::Variant::VT_LPWSTR;
 
     let ps = dev.OpenPropertyStore(windows::Win32::System::Com::STGM_READ).ok()?;
@@ -414,15 +431,21 @@ unsafe fn friendly_name(dev: &IMMDevice) -> Option<String> {
         fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
         pid: 14,
     };
-    let pv: PROPVARIANT = ps.GetValue(&key).ok()?;
-    if pv.Anonymous.Anonymous.vt != VT_LPWSTR {
-        return None;
-    }
-    let p = pv.Anonymous.Anonymous.Anonymous.pwszVal;
-    if p.0.is_null() {
-        return None;
-    }
-    Some(wstr_to_string(p.0))
+    let mut pv: PROPVARIANT = ps.GetValue(&key).ok()?;
+    let name = if pv.Anonymous.Anonymous.vt == VT_LPWSTR {
+        let p = pv.Anonymous.Anonymous.Anonymous.pwszVal;
+        if p.0.is_null() {
+            None
+        } else {
+            Some(wstr_to_string(p.0))
+        }
+    } else {
+        None
+    };
+    // GetValue allocates the variant's contents; release them before
+    // returning or every enumerated device leaks its name string.
+    let _ = PropVariantClear(&mut pv);
+    name
 }
 
 /// Id of the current default device for the given flow, if any.
@@ -770,16 +793,35 @@ unsafe fn show_osd(line1: &str, line2: &str) {
 /// Cycle the default device of `flow` to the next enabled+active one.
 /// Returns a description of what happened.
 fn do_switch(flow: Flow) -> Result<String, String> {
-    let cfg = load_config_fresh()?;
+    let mut cfg = load_config_fresh()?;
+    // One fresh inventory (every state, with names) serves both jobs:
+    // reconcile the configured list against it — so a device that
+    // reconnected under a new endpoint id (Bluetooth headphones are the
+    // common case) rejoins the cycle without a restart — and pick the
+    // active candidates below.
+    let devs = unsafe { enumerate_devices(flow.data_flow(), all_device_states(), true) };
+    let changed = match flow {
+        Flow::Input => sync_device_list(&mut cfg.inputs, &devs),
+        Flow::Output => sync_device_list(&mut cfg.outputs, &devs),
+    };
+    if changed {
+        // Persist the reconciliation best-effort: a read-only config
+        // directory must not break switching, and the in-memory list is
+        // already correct for this press. Keep the fallback cache in step.
+        let _ = write_config(&cfg);
+        if let Ok(mut cache) = CONFIG_CACHE.lock() {
+            *cache = Some(cfg.clone());
+        }
+    }
+    let active: HashSet<String> = devs
+        .iter()
+        .filter(|d| d.state == DEVICE_STATE_ACTIVE.0)
+        .map(|d| d.id.clone())
+        .collect();
     let list = match flow {
         Flow::Input => &cfg.inputs,
         Flow::Output => &cfg.outputs,
     };
-    let active: HashSet<String> =
-        unsafe { enumerate_devices(flow.data_flow(), DEVICE_STATE_ACTIVE, false) }
-            .into_iter()
-            .map(|d| d.id)
-            .collect();
     let candidates: Vec<&DeviceEntry> = list
         .iter()
         .filter(|d| d.enabled && active.contains(&d.id))
@@ -1068,7 +1110,9 @@ fn main() {
             }
         }
     };
-    if unsafe { RegisterHotKey(Some(hwnd), 1, hk_input.0, hk_input.1) }.is_err() {
+    // MOD_NOREPEAT: holding a hotkey down must not auto-repeat into a
+    // stream of switches; every distinct press still registers.
+    if unsafe { RegisterHotKey(Some(hwnd), 1, hk_input.0 | MOD_NOREPEAT, hk_input.1) }.is_err() {
         error_box(&format!(
             "Could not register the INPUT hotkey ({} + {}).\n\
              Another app is probably already using it —\n\
@@ -1078,7 +1122,7 @@ fn main() {
         ));
         return;
     }
-    if unsafe { RegisterHotKey(Some(hwnd), 2, hk_output.0, hk_output.1) }.is_err() {
+    if unsafe { RegisterHotKey(Some(hwnd), 2, hk_output.0 | MOD_NOREPEAT, hk_output.1) }.is_err() {
         error_box(&format!(
             "Could not register the OUTPUT hotkey ({} + {}).\n\
              Another app is probably already using it —\n\
@@ -1337,6 +1381,19 @@ mod tests {
         let devs = [dev("bt", "Buds", 8)];
         assert!(!sync_device_list(&mut list, &devs));
         assert_eq!(list.len(), 1);
+    }
+
+    #[test]
+    fn sync_reconnected_device_rejoins_under_new_id() {
+        // AirPods reconnect with a fresh endpoint id: the stale entry is
+        // pruned and the new one appended enabled, so the cycle picks the
+        // device up on the next press without a restart.
+        let mut list = vec![entry("old", "AirPods", true)];
+        let devs = [dev("old", "AirPods", 8), dev("new", "AirPods", 1)];
+        assert!(sync_device_list(&mut list, &devs));
+        let ids: Vec<&str> = list.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(ids, vec!["new"]);
+        assert!(list[0].enabled);
     }
 
     #[test]

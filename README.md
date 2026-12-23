@@ -48,7 +48,7 @@ every login, put a shortcut in `shell:startup` (Win+R).
 |---|---|
 | `show_osd` | `true` (default) shows the popup after every switch and at launch; `false` runs fully silently. Changes apply immediately. |
 | `hotkeys.input` / `hotkeys.output` | Hotkey per direction. Modifiers: `ctrl`, `alt`, `shift`, `win`. Keys: `F1`–`F24`, a single letter, a single digit, or `space`. **Changing hotkeys requires a restart** — just re-run the exe. |
-| `inputs` / `outputs` | Device lists. `enabled: true` includes a device in its cycle. Inactive/disconnected devices are listed but never join the cycle; new devices are added automatically on launch, stale duplicates are pruned. Older capture-only configs (`"hotkey"` + `"devices"`) migrate automatically. |
+| `inputs` / `outputs` | Device lists. `enabled: true` includes a device in its cycle. Inactive/disconnected devices are listed but never join the cycle; new devices are added automatically on launch *and* on the next switch of that direction (so a reconnecting headset rejoins without a restart), and stale duplicates are pruned. Older capture-only configs (`"hotkey"` + `"devices"`) migrate automatically. |
 
 Don't hand-edit `id` values — they identify endpoints to Windows and change
 when hardware reconnects; the app maintains them itself.
