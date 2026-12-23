@@ -1,6 +1,6 @@
 [package]
 name = "audioswitch"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "Tiny invisible Windows utility: global hotkeys cycle the default audio input (microphone) and output (speakers) devices"
 license = "MIT"
